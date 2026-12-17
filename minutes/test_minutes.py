@@ -1,30 +1,69 @@
-"""Run with python test_minutes.py. No API or Discord connections."""
+"""Offline tests. Never contact Discord or Anthropic."""
+import datetime
+import json
 import os
+from types import SimpleNamespace as S
+from unittest.mock import Mock
+
 os.environ.update(TARGET_CHANNEL_ID="1"*18, FORWARD_CHANNEL_ID="2"*18,
                   SUMMARY_CHANNEL_ID="", SPECIAL_BOT_ID="", DISCORD_BOT_TOKEN="offline")
 import main as m
-from types import SimpleNamespace as S
-from unittest.mock import Mock
-import json,datetime
-def msg(i,a,t=1):
-    return S(id=i,channel=S(id=t,name=str(t)),author=S(id=a, display_name=str(a)),clean_content=str(i),created_at=datetime.datetime.now(m.JST))
-rows=[json.loads(x) for x in m.balanced_log([msg(i,1) for i in range(1000)]+[msg(1000,2),msg(1001,3,2)]).splitlines()]
-assert len(rows)==14 and rows[-1][2]=='3' and rows[-2][2]=='2' and rows[11][-1]=='999'
-def reply(data,stop='end_turn'):
-    return S(content=[S(text=json.dumps(data))],stop_reason=stop)
-m.anthropic_client=Mock()
+
+
+def msg(i, a, t=1):
+    return S(id=i, channel=S(id=t, name=f"times-user{a}"),
+             author=S(id=a, display_name=f"社員{a}", name=f"user{a}"),
+             mentions=[], content=f"記事{i}", created_at=datetime.datetime.now(m.JST))
+
+
+data = [msg(i, 1) for i in range(1000)] + [msg(1000, 2), msg(1001, 3, 2)]
+body, refs = m.balanced_log(data)
+rows = [json.loads(x) for x in body.splitlines()]
+assert len(rows) == 14 and rows[11][-1] == "記事999"
+assert refs[rows[-1][0]][1] == "社員3" and "社員" not in body
+assert m.balanced_log(data)[0] != body
+
+example = msg(1, 1)
+example.mentions = [S(name="Guest", display_name="客人")]
+example.content = ("社員1 USER1 Guest 客人 times-user1 <@123456789012345678> "
+                   "<#123456789012345678> abc@example.org ０９０-１２３４-５６７８ "
+                   "https://private.example/test 鈴木さん @someone 金曜に決定。")
+payload, lookup = m.balanced_log([example])
+ref, alias, clean = json.loads(payload)
+assert clean == "金曜に決定。", clean
+assert lookup[ref] == (alias, "社員1")
+assert m.balanced_log([]) == ("", {})
+
+
+def reply(data, stop="end_turn"):
+    return S(content=[S(text=json.dumps(data))], stop_reason=stop)
+
+
+m.anthropic_client = Mock()
+create = m.anthropic_client.messages.create
+
+
 def test(*responses):
-    m.anthropic_client.messages.create.side_effect=responses
-    return m.generate_summary('log','見出し')
-good='日程：金曜に決定。'
-assert test(reply(['未完'],'max_tokens'),reply([good]))=='見出し\n• '+good
-assert test(reply([good,'長文：'+'あ'*2000+'。']),reply(['失敗']))=='見出し\n• '+good
+    create.side_effect = responses
+    return m.generate_summary(payload, "見出し", lookup)
+
+
+good = dict(ref=ref, speaker=alias, text="日程：金曜に決定。")
+expected = "見出し\n• **社員1** — 日程：金曜に決定。"
+assert test(reply([], "max_tokens"), reply([good])) == expected
+assert create.call_args.kwargs["messages"] == [{"role": "user", "content": payload}]
+assert "社員1" not in str(create.call_args)
+assert test(reply([good, good]), reply([])) == expected
 assert test(reply([])) is None
-assert m.units(test(reply([str(i)+'：'+'😀'*68+'。' for i in range(6)])))<=1200
-try: test(reply([good],'max_tokens'),reply(['未完']))
-except ValueError: pass
-else: raise AssertionError
-assert test(S(stop_reason='end_turn',content=[S(text='```json\n["日程：金曜に決定。"]\n```')]))=='見出し\n• '+good
+for bad in [dict(good, ref="M999"), dict(good, speaker="unknown"),
+            dict(good, text="日程：未完"), dict(good, text=f"情報：{alias}。"),
+            dict(good, text="日程："+"😀"*100+"。")]:
+    try:
+        test(reply([bad]), reply([bad]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Invalid attribution or output accepted")
 
 thread = Mock(spec=m.discord.Thread)
 thread.parent_id = m.TARGET_CHANNEL_ID
