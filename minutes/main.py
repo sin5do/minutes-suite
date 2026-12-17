@@ -30,7 +30,7 @@ TARGET_CHANNEL_ID = channel_id("TARGET_CHANNEL_ID")
 FORWARD_CHANNEL_ID = channel_id("FORWARD_CHANNEL_ID")
 SUMMARY_CHANNEL_ID = channel_id("SUMMARY_CHANNEL_ID", optional=True)
 SPECIAL_BOT_ID = channel_id("SPECIAL_BOT_ID", optional=True)
-MODEL = os.getenv("ANTHROPIC_MODEL", "").strip() or "claude-haiku-4-5-20251001"
+MODEL = os.getenv("ANTHROPIC_MODEL", "").strip() or "claude-haiku-5-5"
 if TARGET_CHANNEL_ID in {FORWARD_CHANNEL_ID, SUMMARY_CHANNEL_ID}:
     raise ValueError("転送先・週報先は転送元と別のチャンネルにしてください")
 
@@ -156,7 +156,7 @@ def generate_summary(conversation_text, heading):
     fallback = []
     for count, width in [(6, 140), (4, 100)]:
         response = anthropic_client.messages.create(
-            model=MODEL, max_tokens=2400,
+            model=MODEL, max_tokens=4800,
             system=system + f"最大{count}項目、各{width}字以内。重要な話題から順に並べる。",
             messages=[{"role": "user", "content": conversation_text}])
         if response.stop_reason != "end_turn":
