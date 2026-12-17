@@ -1,0 +1,11 @@
+{
+  "display_information": {
+    "name": "Minutes Connect",
+    "description": "Discordの自分の投稿を、確認してからSlackに共有します。"
+  },
+  "oauth_config": {
+    "scopes": {
+      "user": ["chat:write"]
+    }
+  }
+}

@@ -1,0 +1,141 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Minutes Connect - personal, manual sharing from one Discord thread
+Parameters:
+  EnableX:
+    Type: String
+    Default: 'No'
+    AllowedValues: ['Yes','No']
+  DiscordAppId:
+    Type: String
+    AllowedPattern: '[0-9]{15,22}'
+  DiscordPublicKey:
+    Type: String
+    AllowedPattern: '[0-9a-fA-F]{64}'
+  MyDiscordUserId:
+    Type: String
+    AllowedPattern: '[0-9]{15,22}'
+  SourceServerId:
+    Type: String
+    AllowedPattern: '[0-9]{15,22}'
+  MyTimesThreadId:
+    Type: String
+    AllowedPattern: '[0-9]{15,22}'
+Conditions:
+  WithX: !Equals [!Ref EnableX, 'Yes']
+Resources:
+  XAccess:
+    Condition: WithX
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: X user authorization. Managed by Minutes Connect.
+      SecretString: '{}'
+  XPolicy:
+    Condition: WithX
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: ManagePersonalXToken
+      Roles: [!Ref Role]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [secretsmanager:GetSecretValue, secretsmanager:PutSecretValue]
+            Resource: !Ref XAccess
+  Credentials:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Personal Minutes Connect targets. Set only in your own account.
+      SecretString: '{"targets":[]}'
+  Confirmations:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: PrivateAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref Credentials
+              - Effect: Allow
+                Action: [dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource: !GetAtt Confirmations.Arn
+  Connect:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs22.x
+      Handler: index.handler
+      MemorySize: 512
+      Timeout: 35
+      Role: !GetAtt Role.Arn
+      Environment:
+        Variables:
+          XSECRET: !If [WithX, !Ref XAccess, '']
+          PUB: !Ref DiscordPublicKey
+          APP: !Ref DiscordAppId
+          OWNER: !Ref MyDiscordUserId
+          GUILD: !Ref SourceServerId
+          THREAD: !Ref MyTimesThreadId
+          SECRET: !Ref Credentials
+          TABLE: !Ref Confirmations
+      Code:
+        ZipFile: |
+#INLINE
+  SelfInvoke:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: InvokeOnlySelf
+      Roles: [!Ref Role]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: lambda:InvokeFunction
+            Resource: !GetAtt Connect.Arn
+  Endpoint:
+    Type: AWS::Lambda::Url
+    Properties:
+      AuthType: NONE
+      TargetFunctionArn: !GetAtt Connect.Arn
+  AllowUrl:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunctionUrl
+      FunctionName: !Ref Connect
+      FunctionUrlAuthType: NONE
+      Principal: '*'
+  AllowUrlInvocation:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Connect
+      InvokedViaFunctionUrl: true
+      Principal: '*'
+Outputs:
+  InteractionsEndpoint:
+    Value: !GetAtt Endpoint.FunctionUrl
+  PersonalInstallLink:
+    Value: !Sub 'https://discord.com/oauth2/authorize?client_id=${DiscordAppId}&integration_type=1&scope=applications.commands'
+  EditTargets:
+    Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/secretsmanager/secret?name=${Credentials}&region=${AWS::Region}'
+  SetupLambda:
+    Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/lambda/home?region=${AWS::Region}#/functions/${Connect}?tab=testing'
