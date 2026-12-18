@@ -82,7 +82,7 @@ Resources:
   Connect:
     Type: AWS::Lambda::Function
     Properties:
-      Runtime: nodejs22.x
+      Runtime: nodejs24.x
       Handler: index.handler
       MemorySize: 512
       Timeout: 35

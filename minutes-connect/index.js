@@ -1,5 +1,5 @@
 'use strict';
-// Minutes Connect. AWS Lambda Node.js 22. No third-party relay or telemetry.
+// Minutes Connect. AWS Lambda Node.js 24. No third-party relay or telemetry.
 const crypto = require('node:crypto');
 const env = process.env;
 const now = () => Math.floor(Date.now()/1000);
