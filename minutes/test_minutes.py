@@ -73,4 +73,14 @@ thread.is_private.return_value = False
 assert m.eligible(thread)
 thread.parent_id = m.FORWARD_CHANNEL_ID
 assert not m.eligible(thread)
+for sample in ("sk-" + "a"*32, "xoxp-" + "a"*25, "https://hooks.slack.com/services/" + "a"*22,
+               "Bearer " + "x"*20, "github_pat_" + "x"*26, "https://discord.com/api/webhooks/" + "9"*17):
+    example.content = "共有不可 " + sample
+    example.embeds = []
+    assert m.unsafe_post(example)
+    assert m.balanced_log([example]) == ("", {})
+    example.content = "通常の投稿"
+    example.embeds = [S(to_dict=lambda: {"description": sample})]
+    assert m.unsafe_post(example)
+assert not m.sensitive("AWSやSlackについての通常の投稿")
 print("Minutes offline tests passed")

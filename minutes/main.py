@@ -123,6 +123,20 @@ def normalize(value):
                    if unicodedata.category(c) != "Cf")
 
 
+# Best-effort detection. Keep posts with recognizable credentials out of both paths.
+CREDENTIAL = re.compile(r"discord(?:app)?\.com/api/(?:v\d+/)?webhooks/|hooks\.slack\.com/services/|xox[baprs]-[\w-]{10,}|sk-(?:ant-|proj-)?[\w-]{20,}|(?:gh[pousr]_|github_pat_)[\w-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[\w-]{23,30}\.[\w-]{6}\.[\w-]{25,}|Bearer\s+\S{12,}", re.I)
+
+
+def sensitive(text):
+    return bool(CREDENTIAL.search(normalize(text)))
+
+
+def unsafe_post(msg):
+    return sensitive(msg.content) or any(
+        sensitive(json.dumps(embed.to_dict(), ensure_ascii=False)) for embed in msg.embeds
+    )
+
+
 def make_mask(messages):
     names = set()
     for msg in messages:
@@ -152,6 +166,8 @@ def balanced_log(messages, budget=60000):
     mask = make_mask(messages)
     groups = {}
     for msg in messages:
+        if sensitive(msg.content):
+            continue
         body = mask(msg.content)
         if not body:
             continue
@@ -339,14 +355,14 @@ async def schedule_weekly_summary():
         try:
             await summarize_weekly_discussions()
         except Exception:
-            logging.exception("週報の作成または送信に失敗しました")
+            logging.error("週報の作成または送信に失敗しました")
 
 @client.event
 async def on_message(message):
     if message.author == client.user:
         return
 
-    if eligible(message.channel):
+    if eligible(message.channel) and not unsafe_post(message):
         destination = client.get_channel(FORWARD_CHANNEL_ID)
         if not destination or destination.guild != message.guild:
             return
@@ -378,6 +394,8 @@ async def on_message_edit(before, after):
     if before.id not in message_mapping:
         return
 
+    if unsafe_post(after):
+        return
     forwarded_data = message_mapping[before.id]
     forwarded_ids = forwarded_data['forwarded_ids']
     target_channel = client.get_channel(FORWARD_CHANNEL_ID)
