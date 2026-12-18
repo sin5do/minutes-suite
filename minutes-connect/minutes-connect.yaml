@@ -133,8 +133,10 @@ Resources:
               i.member?.user?.id===env.OWNER && i.authorizing_integration_owners?.['1']===env.OWNER &&
               i.channel_id===env.THREAD && [10,11].includes(i.channel?.type);
           }
+          const credential = /discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/|hooks\.slack\.com\/services\/|xox[baprs]-[\w-]{10,}|sk-(?:ant-|proj-)?[\w-]{20,}|(?:gh[pousr]_|github_pat_)[\w-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[\w-]{23,30}\.[\w-]{6}\.[\w-]{25,}|Bearer\s+\S{12,}/i;
           function validText(t) {
             return typeof t==='string' && t.trim() && t.length<=1800 &&
+              !credential.test(t.normalize('NFKC').replace(/\p{Cf}/gu,'')) &&
               !/discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/|[\u202a-\u202e\u2066-\u2069]|\x60\x60\x60/i.test(t);
           }
           function targets(cfg) {
@@ -264,7 +266,7 @@ Resources:
               const m=i.data.resolved?.messages?.[i.data.target_id];
               if(i.data.type!==3 || i.data.name!=='外部に共有' || !m || m.author.id!==env.OWNER ||
                  m.author.bot || m.webhook_id || m.channel_id!==i.channel_id || ![0,19].includes(m.type) || !validText(m.content))
-                return notice('自分の本文付き投稿を選択してください。1,800文字まで。Webhook URLや連続するバッククォート3個は使えません。');
+                return notice('自分の本文付き投稿を選択してください。1,800文字まで。認証情報や連続するバッククォート3個は使えません。');
               const text=m.content.replace(/<(?:@!?|@&|#)\d+>/g,'［内部メンション］');
               const k=await draft(io,{step:'edit',channel:i.channel_id,exp:now()+300});
               return {type:9,data:{title:'外部共有 ｜ 本文のみ',custom_id:'edit:'+k,components:[row(

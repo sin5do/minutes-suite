@@ -98,3 +98,19 @@ test('OAuth PKCE state is single-use and the account must match',async()=>{
   user='other';
   await assert.rejects(finishX(await event(),io,fake,()=>{}));
 });
+
+test('Reject likely secrets at initial selection and after editing',async()=>{
+  for(const content of ['sk-'+'a'.repeat(32),'xoxp-'+'b'.repeat(24),
+      'https://hooks.slack.com/services/'+'a'.repeat(22),'Bearer '+'x'.repeat(20),
+      'github_pat_'+'x'.repeat(26),'sk-\u200b'+'z'.repeat(28)]){
+    const io=mock();
+    const command={...i,data:{...i.data,resolved:{messages:{5:{...msg,content}}}}};
+    assert.equal((await interact(command,io)).type,4);
+    const edit=await interact(i,io);
+    edit.data.components[0].components[0].value=content;
+    const rejected=await interact({...i,type:5,data:edit.data},io);
+    assert.equal(rejected.data.components,undefined);
+    assert.equal(io.jobs.length,0);
+    assert.equal(io.db.size,0);
+  }
+});
