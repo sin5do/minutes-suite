@@ -85,7 +85,7 @@ Resources:
       Runtime: nodejs24.x
       Handler: index.handler
       MemorySize: 512
-      Timeout: 35
+      Timeout: 65
       Role: !GetAtt Role.Arn
       Environment:
         Variables:

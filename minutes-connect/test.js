@@ -114,3 +114,117 @@ test('Reject likely secrets at initial selection and after editing',async()=>{
     assert.equal(io.db.size,0);
   }
 });
+
+const {slackText,imageChoices,downloadImage}=require('./index').test;
+const bytes=Buffer.from('89504e470d0a1a0a','hex');
+function attachment(n){
+  const id='8'.repeat(16)+n;
+  return {id,url:'https://cdn.discordapp.com/attachments/4/'+id+'/secret.png?ex=example',content_type:'image/png',size:bytes.length};
+}
+async function choose(io,body='説明',n=2) {
+  const images=Array.from({length:n},(_,j)=>attachment(j));
+  const modal=await interact({...i,data:{...i.data,resolved:{messages:{5:{...msg,content:body,attachments:images}}}}},io);
+  assert.equal(modal.type,9);
+  modal.data.components[0].components[0].value=body;
+  const sel=await interact({...i,type:5,data:modal.data},io);
+  assert.equal(sel.data.flags,64);
+  assert.ok(sel.data.embeds.length<=10);
+  return sel.data;
+}
+function click(message,custom_id,values=[]){
+  return {...i,type:3,message:{...message,flags:64},data:{custom_id,values}};
+}
+const menuId=m=>m.components[0].components[0].custom_id;
+test('Slack formats clickable URLs without enabling special mentions',async()=>{
+  assert.equal(slackText('資料 https://example.org/a?x=1&y=2。'), '資料 <https://example.org/a?x=1&amp;y=2>。');
+  assert.equal(slackText('[記事](https://example.org/a)'), '[記事](<https://example.org/a>)');
+  assert.equal(slackText('<!channel> <@U123>'), '&lt;!channel&gt; &lt;@U123&gt;');
+  await publish(list[1],'https://example.org',async (url,o)=>{
+    if(url.endsWith('auth.test')) return {ok:true,user_id:list[1].user};
+    const b=JSON.parse(o.body);
+    assert.equal(b.text,'<https://example.org>');
+    assert.equal(b.parse,undefined);
+    assert.equal(b.unfurl_links,false);
+    return {ok:true,ts:'ok'};
+  });
+});
+test('Image-only transfer requires explicit selection and confirmation',async()=>{
+  const io=mock(), m=await choose(io,'',10);
+  const chosen=await interact(click(m,menuId(m),['1','3']),io);
+  assert.equal(chosen.data.components[0].components[0].options.length,2);
+  const confirm=await interact(click(chosen.data,menuId(chosen.data),['0','1']),io);
+  assert.equal(confirm.data.embeds.length,3);
+  assert.equal(io.jobs.length,0);
+  const send=click(confirm.data,confirm.data.components[0].components[1].custom_id);
+  await interact(send,io);
+  assert.equal(io.jobs.length,1);
+  io.download=async a=>a.num;
+  io.publish=async(t,text,files)=>{assert.equal(text,'');assert.deepEqual(files,[2,4]);io.sent.push(t.kind);};
+  await worker(io.jobs[0],io);
+  assert.deepEqual(io.sent,['discord','slack']);
+});
+test('Skip or cancel images, reject X and prevent partial sends on CDN failure',async()=>{
+  for(const kind of ['plain','cancel','x','failed']){
+    const io=mock(),m=await choose(io);
+    if(kind==='cancel'||kind==='plain'){
+      const r=await interact(click(m,m.components[1].components[kind==='cancel'?1:0].custom_id),io);
+      assert.equal(io.jobs.length,0);
+      if(kind==='plain')assert.equal(r.data.embeds.length,1);
+      else assert.equal(io.db.size,0);
+      continue;
+    }
+    const chosen=await interact(click(m,menuId(m),['0']),io);
+    if(kind==='x'){
+      await assert.rejects(interact(click(chosen.data,menuId(chosen.data),['2']),io));
+      continue;
+    }
+    const c=await interact(click(chosen.data,menuId(chosen.data),['0']),io);
+    await interact(click(c.data,c.data.components[0].components[1].custom_id),io);
+    io.download=async()=>{throw Error('expired');};
+    await worker(io.jobs[0],io);
+    assert.equal(io.sent.length,0);
+    assert.match(io.result,/中止/);
+  }
+});
+test('Only Discord CDN images of matching type, thread, ID, size and signature',async()=>{
+  const item=attachment(0);
+  for(const diff of [{url:item.url.replace('cdn.discordapp.com','example.org')},
+    {url:item.url.replace('/4/','/5/')},{content_type:'image/svg+xml'},{size:9000000}]){
+    assert.equal(imageChoices({attachments:[{...item,...diff}]}).length,0);
+  }
+  const a=imageChoices({attachments:[item]})[0];
+  const response=data=>new Response(data,{headers:{'content-type':'image/png'}});
+  const file=await downloadImage(a,async(url,opt)=>{assert.equal(opt.redirect,'error');return response(bytes);});
+  assert.equal(file.name,'image-1.png');
+  await assert.rejects(downloadImage(a,async()=>response(Buffer.alloc(8))));
+  await assert.rejects(downloadImage(a,async()=>response(Buffer.alloc(9))));
+});
+test('Discord multipart and Slack native file upload do not share source URLs',async()=>{
+  const file={bytes,type:'image/png',name:'image-1.png'};
+  await publish(list[0],'test',async(url,opts)=>{
+    if(!opts)return {channel_id:list[0].channel,guild_id:'8',type:1};
+    assert.equal(opts.body.get('files[0]').name,file.name);
+    assert.equal(JSON.parse(opts.body.get('payload_json')).content,'test');
+    return {id:'id'};
+  },null,[file]);
+  let completed=false;
+  await publish(list[1],'https://example.org',async(url,opts)=>{
+    if(url.endsWith('auth.test'))return {ok:true,user_id:list[1].user};
+    if(url.endsWith('getUploadURLExternal')){
+      assert.equal(new URLSearchParams(opts.body).get('length'),'8');
+      return {ok:true,file_id:'FABC',upload_url:'https://files.slack.com/upload/v1/example'};
+    }
+    const data=JSON.parse(opts.body);
+    assert.equal(data.channel_id,list[1].channel);
+    assert.equal(data.initial_comment,'<https://example.org>');
+    assert.equal(data.files[0].id,'FABC');
+    completed=true;
+    return {ok:true};
+  },null,[file],async(url,opts)=>{
+    assert.equal(opts.headers.Authorization,undefined);
+    assert.equal(opts.redirect,'error');
+    assert.deepEqual(opts.body,bytes);
+    return {ok:true};
+  });
+  assert.ok(completed);
+});

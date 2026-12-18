@@ -5,7 +5,7 @@
   },
   "oauth_config": {
     "scopes": {
-      "user": ["chat:write"]
+      "user": ["chat:write", "files:write"]
     }
   }
 }
